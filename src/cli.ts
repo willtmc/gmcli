@@ -97,7 +97,7 @@ GMAIL COMMANDS
 
   gmcli <email> thread <threadId> [--download] [--json]
       Get thread with all messages.
-      Shows: Gmail-Message-ID, Message-ID, headers (including Cc), body, attachments.
+      Shows: Gmail-Message-ID, Message-ID, headers (including Reply-To, X-Original-Sender, Cc), body, attachments.
       --download saves attachments to ~/.gmcli/attachments/
       Note: 'gmcli thread' alone is not sufficient send verification because
       drafts can render inline in a thread like sent messages. Verify sent
@@ -825,6 +825,77 @@ async function handleSearch(account: string, args: string[]) {
 	}
 }
 
+export function formatThreadMessageJson(msg: any) {
+	const headers = msg.payload?.headers || [];
+	return {
+		id: msg.id,
+		rfc822_message_id: getHeader(headers, "message-id") || null,
+		from: parseMailbox(getHeader(headers, "from")),
+		reply_to: parseMailboxList(getHeader(headers, "reply-to")),
+		original_sender: parseMailbox(getHeader(headers, "x-original-sender")),
+		to: parseMailboxList(getHeader(headers, "to")),
+		cc: parseMailboxList(getHeader(headers, "cc")),
+		date: getHeader(headers, "date") || formatInternalDate(msg.internalDate) || null,
+		subject: getHeader(headers, "subject") || null,
+		body: decodeBody(msg.payload),
+		is_draft: isDraftMessage(msg),
+		label_ids: msg.labelIds || [],
+		attachments: collectAttachmentParts(msg.payload).map((att) => ({
+			filename: att.filename,
+			mime_type: att.mimeType,
+			size: att.size,
+			attachment_id: att.attachmentId || null,
+		})),
+	};
+}
+
+export function formatThreadMessageLines(msg: any): string[] {
+	const headers = msg.payload?.headers || [];
+	const isDraft = isDraftMessage(msg);
+	const lines: string[] = [];
+	lines.push(`Gmail-Message-ID: ${msg.id}`);
+	const rfcMessageId = getHeader(headers, "message-id");
+	if (rfcMessageId) {
+		lines.push(`Message-ID: ${rfcMessageId}`);
+	}
+	if (isDraft) {
+		lines.push("Status: DRAFT (not sent)");
+	}
+	lines.push(`From: ${getHeader(headers, "from")}`);
+	const replyTo = getHeader(headers, "reply-to");
+	if (replyTo) {
+		lines.push(`Reply-To: ${replyTo}`);
+	}
+	const originalSender = getHeader(headers, "x-original-sender");
+	if (originalSender) {
+		lines.push(`X-Original-Sender: ${originalSender}`);
+	}
+	lines.push(`To: ${getHeader(headers, "to")}`);
+	const cc = getHeader(headers, "cc");
+	if (cc) {
+		lines.push(`Cc: ${cc}`);
+	}
+	if (isDraft) {
+		lines.push(`Last-saved: ${formatInternalDate(msg.internalDate) || getHeader(headers, "date")}`);
+	} else {
+		lines.push(`Date: ${getHeader(headers, "date")}`);
+	}
+	lines.push(`Subject: ${getHeader(headers, "subject")}`);
+	lines.push("");
+	lines.push(decodeBody(msg.payload));
+	lines.push("");
+	const attachments = collectAttachmentParts(msg.payload);
+	if (attachments.length > 0) {
+		lines.push("Attachments:");
+		for (const att of attachments) {
+			lines.push(`  - ${att.filename} (${formatSize(att.size)}, ${att.mimeType})`);
+		}
+		lines.push("");
+	}
+	lines.push("---");
+	return lines;
+}
+
 async function handleThread(account: string, args: string[]) {
 	let values: { download?: boolean; json?: boolean; help?: boolean };
 	let positionals: string[];
@@ -881,65 +952,14 @@ async function handleThread(account: string, args: string[]) {
 			emitJson({
 				ok: true,
 				thread_id: thread.id || threadId,
-				messages: (thread.messages || []).map((msg: any) => {
-					const headers = msg.payload?.headers || [];
-					return {
-						id: msg.id,
-						rfc822_message_id: getHeader(headers, "message-id") || null,
-						from: parseMailbox(getHeader(headers, "from")),
-						to: parseMailboxList(getHeader(headers, "to")),
-						cc: parseMailboxList(getHeader(headers, "cc")),
-						date: getHeader(headers, "date") || formatInternalDate(msg.internalDate) || null,
-						subject: getHeader(headers, "subject") || null,
-						body: decodeBody(msg.payload),
-						is_draft: isDraftMessage(msg),
-						label_ids: msg.labelIds || [],
-						attachments: collectAttachmentParts(msg.payload).map((att) => ({
-							filename: att.filename,
-							mime_type: att.mimeType,
-							size: att.size,
-							attachment_id: att.attachmentId || null,
-						})),
-					};
-				}),
+				messages: (thread.messages || []).map((msg: any) => formatThreadMessageJson(msg)),
 			});
 			return;
 		}
 		for (const msg of thread.messages || []) {
-			const headers = msg.payload?.headers || [];
-			const isDraft = isDraftMessage(msg);
-			console.log(`Gmail-Message-ID: ${msg.id}`);
-			const rfcMessageId = getHeader(headers, "message-id");
-			if (rfcMessageId) {
-				console.log(`Message-ID: ${rfcMessageId}`);
+			for (const line of formatThreadMessageLines(msg)) {
+				console.log(line);
 			}
-			if (isDraft) {
-				console.log("Status: DRAFT (not sent)");
-			}
-			console.log(`From: ${getHeader(headers, "from")}`);
-			console.log(`To: ${getHeader(headers, "to")}`);
-			const cc = getHeader(headers, "cc");
-			if (cc) {
-				console.log(`Cc: ${cc}`);
-			}
-			if (isDraft) {
-				console.log(`Last-saved: ${formatInternalDate(msg.internalDate) || getHeader(headers, "date")}`);
-			} else {
-				console.log(`Date: ${getHeader(headers, "date")}`);
-			}
-			console.log(`Subject: ${getHeader(headers, "subject")}`);
-			console.log("");
-			console.log(decodeBody(msg.payload));
-			console.log("");
-			const attachments = collectAttachmentParts(msg.payload);
-			if (attachments.length > 0) {
-				console.log("Attachments:");
-				for (const att of attachments) {
-					console.log(`  - ${att.filename} (${formatSize(att.size)}, ${att.mimeType})`);
-				}
-				console.log("");
-			}
-			console.log("---");
 		}
 	}
 }
