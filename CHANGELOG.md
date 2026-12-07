@@ -19,6 +19,7 @@
 - Refreshed `--help` output and `README.md` for `--json`, `--version`, `--body-file`, `--html`, short aliases, and env-first Doppler credentials.
 
 ### Fixed
+- `drafts create` and `send` with `--reply-to` now preserve explicit non-empty `--subject` values instead of overwriting them with the replied-to message's subject (for example, replying with `Re: ...` to a `Fwd: ...` message).
 - Stopped global `-h` / `--help` and `--json` scanning from hijacking option values (e.g., `--subject "foo --json"` or `--body=-h`).
 - `labels <threadIds>` now exits `1` if neither `--add` nor `--remove` is provided or if any thread modification fails (printing errors to `stderr` in text mode or structured `results`/`errors` in `--json` mode).
 - `accounts remove <email>` now exits `1` when the account is not found.

@@ -140,12 +140,8 @@ export function normalizeSubjectForThreadComparison(subject: string | undefined)
 }
 
 export function canonicalReplySubject(requestedSubject: string, sourceSubject: string | undefined): string {
-	if (!sourceSubject) return requestedSubject;
-	if (!requestedSubject.trim()) return sourceSubject;
-
-	return normalizeSubjectForThreadComparison(requestedSubject) === normalizeSubjectForThreadComparison(sourceSubject)
-		? sourceSubject
-		: requestedSubject;
+	if (requestedSubject.trim()) return requestedSubject;
+	return sourceSubject || requestedSubject;
 }
 
 export const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024;

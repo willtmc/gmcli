@@ -18,14 +18,21 @@ test("normalizeSubjectForThreadComparison ignores reply/forward prefixes, case, 
 	);
 });
 
-test("canonicalReplySubject uses source thread spelling for equivalent reply subjects", () => {
+test("canonicalReplySubject preserves explicit non-empty requested subjects over source thread subjects", () => {
+	assert.equal(canonicalReplySubject("Re: New system", "Fwd: New system"), "Re: New system");
+	assert.equal(canonicalReplySubject("Re: New system", "New system"), "Re: New system");
 	assert.equal(
 		canonicalReplySubject(
 			"Re: FW: LeRoy Jeffery Thomas, Jr & Taneshia Stacey-Ann Thomas; 26-01103 - ISSUES WITH JEEP WRANGLERS",
 			"RE: FW: LeRoy Jeffery Thomas, Jr & Taneshia Stacey-Ann Thomas; 26-01103 - ISSUES WITH JEEP WRANGLERS",
 		),
-		"RE: FW: LeRoy Jeffery Thomas, Jr & Taneshia Stacey-Ann Thomas; 26-01103 - ISSUES WITH JEEP WRANGLERS",
+		"Re: FW: LeRoy Jeffery Thomas, Jr & Taneshia Stacey-Ann Thomas; 26-01103 - ISSUES WITH JEEP WRANGLERS",
 	);
+});
+
+test("canonicalReplySubject falls back to source subject when requested subject is blank", () => {
+	assert.equal(canonicalReplySubject("   ", "Fwd: New system"), "Fwd: New system");
+	assert.equal(canonicalReplySubject("", undefined), "");
 });
 
 test("canonicalReplySubject does not rewrite materially different subjects", () => {
@@ -40,8 +47,9 @@ test("encodeMimeHeader leaves ascii alone and encodes unicode headers", () => {
 	assert.equal(encodeMimeHeader("Inline composer demo — draft only"), "=?UTF-8?B?SW5saW5lIGNvbXBvc2VyIGRlbW8g4oCUIGRyYWZ0IG9ubHk=?=");
 });
 
-test("createDraft canonicalizes reply subject before sending raw payload to Gmail", async () => {
+test("createDraft and sendMessage preserve explicit --subject when replying to a forwarded message", async () => {
 	const created = [];
+	const sent = [];
 	const fakeGmail = {
 		users: {
 			messages: {
@@ -54,11 +62,15 @@ test("createDraft canonicalizes reply subject before sending raw payload to Gmai
 							payload: {
 								headers: [
 									{ name: "Message-ID", value: "<source@example.com>" },
-									{ name: "Subject", value: "RE: FW: Canonical Subject" },
+									{ name: "Subject", value: "Fwd: New system" },
 								],
 							},
 						},
 					};
+				},
+				send: async ({ requestBody }) => {
+					sent.push(requestBody);
+					return { data: { id: "sent-1", threadId: requestBody.threadId } };
 				},
 			},
 			drafts: {
@@ -73,11 +85,19 @@ test("createDraft canonicalizes reply subject before sending raw payload to Gmai
 	const service = new GmailService();
 	service.gmailClients.set("will@example.com", fakeGmail);
 
-	await service.createDraft("will@example.com", ["to@example.com"], "Re: Fw: Canonical Subject", "Body", {
+	await service.createDraft("will@example.com", ["to@example.com"], "Re: New system", "Body", {
 		replyToMessageId: "message-1",
 	});
 
 	assert.equal(created.length, 1);
-	assert.match(decodeRaw(created[0].raw), /^Subject: RE: FW: Canonical Subject\r?$/m);
+	assert.match(decodeRaw(created[0].raw), /^Subject: Re: New system\r?$/m);
 	assert.equal(created[0].threadId, "thread-1");
+
+	await service.sendMessage("will@example.com", ["to@example.com"], "Re: New system", "Body", {
+		replyToMessageId: "message-1",
+	});
+
+	assert.equal(sent.length, 1);
+	assert.match(decodeRaw(sent[0].raw), /^Subject: Re: New system\r?$/m);
+	assert.equal(sent[0].threadId, "thread-1");
 });

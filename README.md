@@ -172,7 +172,7 @@ Options for `drafts create` and `send`:
 - `--html` - Send body as `text/html` instead of `text/plain`
 - `--cc <emails>` - CC recipients (comma-separated)
 - `--bcc <emails>` - BCC recipients (comma-separated)
-- `--reply-to <messageId>` - Reply to message (sets In-Reply-To/References headers and thread; accepts Gmail message ID or thread ID; canonicalizes equivalent reply subjects to Gmail's source thread subject)
+- `--reply-to <messageId>` - Reply to message (sets In-Reply-To/References headers and thread; accepts Gmail message ID or thread ID; preserves explicit `--subject` values and falls back to the source subject only when blank)
 - `--in-reply-to <messageId>` - Alias for `--reply-to`
 - `--thread <threadId>` - Force a specific Gmail thread without setting reply headers; prefer `--reply-to` for normal replies
 - `--attach <file>` - Attach file (can be used multiple times)
