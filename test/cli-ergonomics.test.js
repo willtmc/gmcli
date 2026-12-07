@@ -9,6 +9,8 @@ import {
 	decodeBody,
 	formatSearchDate,
 	formatSize,
+	formatThreadMessageJson,
+	formatThreadMessageLines,
 	parseComposeArgs,
 	parsePositiveIntOption,
 	sanitizeTsvField,
@@ -417,4 +419,58 @@ test("search summary selects latest message, unions labels, guards malformed dat
 	assert.equal(summary.dateFormatted, "2023-11-15 22:13");
 	assert.equal(formatSearchDate("totally-invalid-date", undefined), "");
 	assert.equal(sanitizeTsvField("Re: Original\tSubject\r\nLine2"), "Re: Original Subject Line2");
+});
+
+test("thread formatting surfaces Reply-To and X-Original-Sender in text and JSON", () => {
+	const groupMessage = {
+		id: "1a24db0eaf4776cb",
+		labelIds: ["INBOX"],
+		payload: {
+			mimeType: "text/plain",
+			headers: [
+				{ name: "Message-ID", value: "<123@mail.yahoo.com>" },
+				{ name: "From", value: "\"'Porsche Rosmon' via Info\" <info@mclemoreauction.com>" },
+				{ name: "Reply-To", value: "Porsche Rosmon <porsche.rosmon@yahoo.com>" },
+				{ name: "X-Original-Sender", value: "porsche.rosmon@yahoo.com" },
+				{ name: "To", value: "info@mclemoreauction.com" },
+				{ name: "Date", value: "Sun, 6 Dec 2026 23:29:27 +0000 (UTC)" },
+				{ name: "Subject", value: "Bulk Jewelry Inventory Liquidation" },
+			],
+			body: { data: Buffer.from("Hello from Nashville").toString("base64url") },
+		},
+	};
+
+	const json = formatThreadMessageJson(groupMessage);
+	assert.deepEqual(json.from, { name: "'Porsche Rosmon' via Info", email: "info@mclemoreauction.com" });
+	assert.deepEqual(json.reply_to, [{ name: "Porsche Rosmon", email: "porsche.rosmon@yahoo.com" }]);
+	assert.deepEqual(json.original_sender, { name: null, email: "porsche.rosmon@yahoo.com" });
+
+	const lines = formatThreadMessageLines(groupMessage);
+	assert.ok(lines.includes("Reply-To: Porsche Rosmon <porsche.rosmon@yahoo.com>"));
+	assert.ok(lines.includes("X-Original-Sender: porsche.rosmon@yahoo.com"));
+
+	const plainMessage = {
+		id: "msg-plain",
+		labelIds: ["INBOX"],
+		payload: {
+			mimeType: "text/plain",
+			headers: [
+				{ name: "From", value: "Jane Doe <jane@example.com>" },
+				{ name: "To", value: "will@mclemoreauction.com" },
+				{ name: "Date", value: "Sun, 6 Dec 2026 23:29:27 +0000" },
+				{ name: "Subject", value: "Direct email" },
+			],
+			body: { data: Buffer.from("Direct message").toString("base64url") },
+		},
+	};
+
+	const plainJson = formatThreadMessageJson(plainMessage);
+	assert.deepEqual(plainJson.reply_to, []);
+	assert.equal(plainJson.original_sender, null);
+
+	const plainLines = formatThreadMessageLines(plainMessage);
+	assert.equal(
+		plainLines.some((line) => line.startsWith("Reply-To:") || line.startsWith("X-Original-Sender:")),
+		false,
+	);
 });
