@@ -97,7 +97,7 @@ GMAIL COMMANDS
 
   gmcli <email> thread <threadId> [--download] [--json]
       Get thread with all messages.
-      Shows: Gmail-Message-ID, Message-ID, headers (including Reply-To, X-Original-Sender, Cc), body, attachments.
+      Shows: Gmail-Message-ID, Message-ID, headers (including Reply-To, X-Original-Sender, Cc), body, HTML links, attachments.
       --download saves attachments to ~/.gmcli/attachments/
       Note: 'gmcli thread' alone is not sufficient send verification because
       drafts can render inline in a thread like sent messages. Verify sent
@@ -313,6 +313,100 @@ function isTextBodyPart(part: any): boolean {
 		return false;
 	}
 	return true;
+}
+
+export interface ExtractedHtmlLink {
+	url: string;
+	text: string | null;
+}
+
+function decodeHtmlEntities(input: string): string {
+	return input.replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (match, entity: string) => {
+		const lower = entity.toLowerCase();
+		if (lower === "amp") return "&";
+		if (lower === "quot") return '"';
+		if (lower === "apos") return "'";
+		if (lower === "lt") return "<";
+		if (lower === "gt") return ">";
+		if (lower === "nbsp") return " ";
+		if (lower.startsWith("#x")) {
+			const code = Number.parseInt(lower.slice(2), 16);
+			return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+		}
+		if (lower.startsWith("#")) {
+			const code = Number.parseInt(lower.slice(1), 10);
+			return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+		}
+		return match;
+	});
+}
+
+function collectHtmlBodyParts(payload: any, htmlParts: string[]): void {
+	if (!payload) return;
+	const hasFilename = typeof payload.filename === "string" && payload.filename.trim().length > 0;
+	const mimeType = typeof payload.mimeType === "string" ? payload.mimeType.toLowerCase() : "";
+	if (!hasFilename && mimeType === "text/html" && payload.body?.data) {
+		htmlParts.push(Buffer.from(payload.body.data, "base64url").toString("utf8"));
+	}
+	if (Array.isArray(payload.parts)) {
+		for (const part of payload.parts) {
+			collectHtmlBodyParts(part, htmlParts);
+		}
+	}
+}
+
+export function extractHtmlLinks(payload: any): ExtractedHtmlLink[] {
+	const htmlParts: string[] = [];
+	collectHtmlBodyParts(payload, htmlParts);
+	if (htmlParts.length === 0) return [];
+
+	const links: ExtractedHtmlLink[] = [];
+	const byUrl = new Map<string, ExtractedHtmlLink>();
+	const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+	const hrefRe = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+	const altRe = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+
+	for (const html of htmlParts) {
+		anchorRe.lastIndex = 0;
+		for (let match = anchorRe.exec(html); match !== null; match = anchorRe.exec(html)) {
+			const attrs = match[1] || "";
+			const innerHtml = match[2] || "";
+			const hrefMatch = hrefRe.exec(attrs);
+			if (!hrefMatch) continue;
+			const rawHref = hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? "";
+			const url = decodeHtmlEntities(rawHref).trim();
+			if (!url || url.startsWith("#")) continue;
+
+			let text = decodeHtmlEntities(
+				innerHtml.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " "),
+			)
+				.replace(/\s+/g, " ")
+				.trim();
+
+			if (!text) {
+				const altMatch = altRe.exec(innerHtml);
+				if (altMatch) {
+					text = decodeHtmlEntities(altMatch[1] ?? altMatch[2] ?? "")
+						.replace(/\s+/g, " ")
+						.trim();
+				}
+			}
+
+			const existing = byUrl.get(url);
+			if (existing) {
+				if (!existing.text && text) {
+					existing.text = text;
+				}
+				continue;
+			}
+
+			const entry: ExtractedHtmlLink = { url, text: text || null };
+			byUrl.set(url, entry);
+			links.push(entry);
+		}
+	}
+
+	return links;
 }
 
 export function decodeBody(payload: any): string {
@@ -838,6 +932,7 @@ export function formatThreadMessageJson(msg: any) {
 		date: getHeader(headers, "date") || formatInternalDate(msg.internalDate) || null,
 		subject: getHeader(headers, "subject") || null,
 		body: decodeBody(msg.payload),
+		links: extractHtmlLinks(msg.payload),
 		is_draft: isDraftMessage(msg),
 		label_ids: msg.labelIds || [],
 		attachments: collectAttachmentParts(msg.payload).map((att) => ({
@@ -884,6 +979,18 @@ export function formatThreadMessageLines(msg: any): string[] {
 	lines.push("");
 	lines.push(decodeBody(msg.payload));
 	lines.push("");
+	const links = extractHtmlLinks(msg.payload);
+	if (links.length > 0) {
+		lines.push("Links:");
+		for (const link of links) {
+			if (link.text && link.text !== link.url) {
+				lines.push(`  - ${link.text} -> ${link.url}`);
+			} else {
+				lines.push(`  - ${link.url}`);
+			}
+		}
+		lines.push("");
+	}
 	const attachments = collectAttachmentParts(msg.payload);
 	if (attachments.length > 0) {
 		lines.push("Attachments:");

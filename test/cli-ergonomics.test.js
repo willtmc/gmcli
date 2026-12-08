@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	decodeBody,
+	extractHtmlLinks,
 	formatSearchDate,
 	formatSize,
 	formatThreadMessageJson,
@@ -471,6 +472,72 @@ test("thread formatting surfaces Reply-To and X-Original-Sender in text and JSON
 	const plainLines = formatThreadMessageLines(plainMessage);
 	assert.equal(
 		plainLines.some((line) => line.startsWith("Reply-To:") || line.startsWith("X-Original-Sender:")),
+		false,
+	);
+	assert.deepEqual(plainJson.links, []);
+	assert.equal(plainLines.includes("Links:"), false);
+});
+
+test("thread formatting extracts HTML links from multipart emails in text and JSON", () => {
+	const htmlBody = [
+		"<html><body>",
+		'<p>Congratulations! <a href="https://byvn.net/cup9?a=1&amp;b=2">Apply for <strong>Verification</strong></a></p>',
+		'<p><a href="#top">Jump</a></p>',
+		'<p><a href="https://byvn.net/cup9?a=1&amp;b=2">Duplicate</a></p>',
+		'<p><a href="https://www.appsheet.com/"><img src="logo.png" alt="Sent from AppSheet" /></a></p>',
+		'<p><a href="https://example.com/bare">https://example.com/bare</a></p>',
+		"</body></html>",
+	].join("\n");
+
+	const multipartMessage = {
+		id: "1a25507d9e0cd76c",
+		labelIds: ["INBOX"],
+		payload: {
+			mimeType: "multipart/alternative",
+			headers: [
+				{ name: "From", value: "\"'AppSheet Team' via Info\" <info@mclemoreauction.com>" },
+				{ name: "X-Original-Sender", value: "noreply@appsheet.com" },
+				{ name: "To", value: "info@mclemoreauction.com" },
+				{ name: "Date", value: "Tue, 08 Dec 2026 01:41:45 -0800" },
+				{ name: "Subject", value: "(ID: 8739329901 - System log) Your Page is eligible for a verification badge" },
+			],
+			parts: [
+				{
+					mimeType: "text/plain",
+					body: { data: Buffer.from("Apply for Verification\nSent from AppSheet").toString("base64url") },
+				},
+				{
+					mimeType: "text/html",
+					body: { data: Buffer.from(htmlBody).toString("base64url") },
+				},
+				{
+					mimeType: "text/html",
+					filename: "attached.html",
+					body: { data: Buffer.from('<a href="https://ignored-attachment.example">Ignored</a>').toString("base64url") },
+				},
+			],
+		},
+	};
+
+	const expectedLinks = [
+		{ url: "https://byvn.net/cup9?a=1&b=2", text: "Apply for Verification" },
+		{ url: "https://www.appsheet.com/", text: "Sent from AppSheet" },
+		{ url: "https://example.com/bare", text: "https://example.com/bare" },
+	];
+
+	assert.deepEqual(extractHtmlLinks(multipartMessage.payload), expectedLinks);
+
+	const json = formatThreadMessageJson(multipartMessage);
+	assert.equal(json.body, "Apply for Verification\nSent from AppSheet");
+	assert.deepEqual(json.links, expectedLinks);
+
+	const lines = formatThreadMessageLines(multipartMessage);
+	assert.ok(lines.includes("Links:"));
+	assert.ok(lines.includes("  - Apply for Verification -> https://byvn.net/cup9?a=1&b=2"));
+	assert.ok(lines.includes("  - Sent from AppSheet -> https://www.appsheet.com/"));
+	assert.ok(lines.includes("  - https://example.com/bare"));
+	assert.equal(
+		lines.some((line) => line.includes("ignored-attachment.example")),
 		false,
 	);
 });

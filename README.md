@@ -110,7 +110,7 @@ gmcli you@gmail.com search "from:someone@example.com has:attachment"
 
 ### thread
 
-Get a thread with all messages. Shows `Gmail-Message-ID`, RFC 822 `Message-ID`, headers (including `Reply-To`, `X-Original-Sender`, and `Cc`), body, and attachments for each message.
+Get a thread with all messages. Shows `Gmail-Message-ID`, RFC 822 `Message-ID`, headers (including `Reply-To`, `X-Original-Sender`, and `Cc`), body, extracted HTML links, and attachments for each message.
 
 > **Send verification note:** `gmcli thread` alone is not sufficient send verification because Gmail threads can include `DRAFT` messages inline alongside sent messages. Use `gmcli <email> drafts audit --check-sent` or an explicit `in:sent` search to verify whether a message was actually sent.
 
